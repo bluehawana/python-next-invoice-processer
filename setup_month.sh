@@ -18,6 +18,17 @@ cd "$(dirname "$0")"
 # The Cloudflare Pages project that serves invoices.bluehawana.com
 CF_PROJECT="python-next-invoice-processer"
 
+# The API is PIN-locked. Scripts log in with the PIN kept in the VPS backend/.env (APP_PIN).
+API="https://api.bluehawana.com"
+API_JAR=$(mktemp)
+trap 'rm -f "$API_JAR"' EXIT
+api_login() {
+    local pin
+    pin=$(ssh racknerd "grep '^APP_PIN=' /home/harvad/invoice-processor/backend/.env | cut -d= -f2-" 2>/dev/null)
+    curl -s -o /dev/null -c "$API_JAR" -X POST -H "Content-Type: application/json" \
+        -d "{\"pin\":\"$pin\"}" "$API/auth/login"
+}
+
 # One source of truth: the Mac repo -> GitHub -> VPS. Never edit code on the VPS.
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
     echo "❌ You have uncommitted changes on the Mac. Commit them first so all sides get the same code."
@@ -61,7 +72,15 @@ else
     exit 1
 fi
 sleep 5
-curl -s "https://api.bluehawana.com/reconciliation-status" | python3 -c "
+LOCKED=$(curl -s -o /dev/null -w "%{http_code}" "$API/reconciliation-status")
+if [ "$LOCKED" = "401" ]; then
+    echo "   ✅ PIN lock is on (API refuses requests without a session)"
+else
+    echo "   ❌ API answered $LOCKED without a PIN session - it should be 401. Is APP_PIN set in the VPS backend/.env?"
+    exit 1
+fi
+api_login
+curl -s -b "$API_JAR" "$API/reconciliation-status" | python3 -c "
 import json, sys
 d = json.load(sys.stdin)
 p = d.get('period', {})
@@ -70,7 +89,7 @@ print(f\"   ✅ Backend online, working on {p.get('year')}-{p.get('month'):02d},
 
 if [ $# -eq 2 ]; then
     echo "📥 Starting invoice sync for $1-$2..."
-    curl -s -X POST "https://api.bluehawana.com/trigger-download?year=$1&month=$2"
+    curl -s -b "$API_JAR" -X POST "$API/trigger-download?year=$1&month=$2"
     echo ""
 fi
 

@@ -6,6 +6,14 @@ const API_URL = typeof window !== 'undefined' && window.location.hostname === 'l
   ? "http://localhost:8003"
   : "https://api.bluehawana.com";
 
+// The API is PIN-locked: every call carries the session cookie, and a 401 brings the PIN screen back.
+const UNAUTHORIZED_EVENT = "invoice-unauthorized";
+const apiFetch = async (url: string, init: RequestInit = {}) => {
+  const res = await fetch(url, { ...init, credentials: "include" });
+  if (res.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  return res;
+};
+
 type Period = { year: number; month: number };
 
 // Invoices are collected for the PREVIOUS calendar month - worked out from today's date,
@@ -21,7 +29,7 @@ const periodLabel = (p: Period) =>
 
 const periodQuery = (p: Period) => `year=${p.year}&month=${p.month}`;
 
-export default function Home() {
+function Dashboard() {
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState("");
   const [statusKind, setStatusKind] = useState<"info" | "ok" | "error">("info");
@@ -54,7 +62,7 @@ export default function Home() {
 
   const fetchStatus = async (p: Period = period) => {
     try {
-      const res = await fetch(`${API_URL}/reconciliation-status?${periodQuery(p)}`);
+      const res = await apiFetch(`${API_URL}/reconciliation-status?${periodQuery(p)}`);
       const data = await res.json();
       setRecords(data.records || []);
       if (data.config) setConfig(data.config);
@@ -98,7 +106,7 @@ export default function Home() {
     setLoading(true);
     say(`Collecting ${periodLabel(p)} invoices from Stripe and email (incl. last two weeks of the previous month)...`);
     try {
-      await fetch(`${API_URL}/trigger-download?${periodQuery(p)}`, { method: "POST" });
+      await apiFetch(`${API_URL}/trigger-download?${periodQuery(p)}`, { method: "POST" });
       followSync(p);
     } catch (err) {
       say("Error: Could not start the invoice sync. Is the API online?", "error");
@@ -143,7 +151,7 @@ export default function Home() {
     const formData = new FormData();
     formData.append("file", file);
     try {
-      const res = await fetch(`${API_URL}/upload-invoice?${periodQuery(p)}`, { method: "POST", body: formData });
+      const res = await apiFetch(`${API_URL}/upload-invoice?${periodQuery(p)}`, { method: "POST", body: formData });
       const data = await res.json();
       if (!res.ok) {
         say(`Error: ${data.detail || "The PDF could not be added."}`, "error");
@@ -166,7 +174,7 @@ export default function Home() {
     setLoading(true);
     say(`Fetching the Uber statement for ${periodLabel(p)}...`);
     try {
-      const res = await fetch(`${API_URL}/upload-invoice-url?${periodQuery(p)}`, {
+      const res = await apiFetch(`${API_URL}/upload-invoice-url?${periodQuery(p)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url }),
@@ -203,7 +211,7 @@ export default function Home() {
     formData.append("file", file);
 
     try {
-      const res = await fetch(`${API_URL}/upload-paper?${periodQuery(p)}`, { method: "POST", body: formData });
+      const res = await apiFetch(`${API_URL}/upload-paper?${periodQuery(p)}`, { method: "POST", body: formData });
       const data = await res.json();
       if (!res.ok || data.ocr_ok === false) {
         say(`Error: ${data.message || data.detail || "The photo could not be read."}`, "error");
@@ -214,7 +222,7 @@ export default function Home() {
       const { hw } = summarise(data.records || []);
       say(`Step 2/3: Read ${hw} amounts. Collecting the ${periodLabel(p)} invoices...`);
       // Step 2+3 run on the server; we just follow along
-      await fetch(`${API_URL}/trigger-download?${periodQuery(p)}`, { method: "POST" });
+      await apiFetch(`${API_URL}/trigger-download?${periodQuery(p)}`, { method: "POST" });
       followSync(p);
     } catch (err) {
       say("Error: Failed to process the photo. Is the API online?", "error");
@@ -240,7 +248,7 @@ export default function Home() {
     if (files.length === 0) return;
     const tab = window.open("", "_blank");
     try {
-      const res = await fetch(`${API_URL}/merged-pdf`, {
+      const res = await apiFetch(`${API_URL}/merged-pdf`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ file_paths: files }),
@@ -287,7 +295,7 @@ export default function Home() {
     formData.append("file", e.target.files[0]);
 
     try {
-      const res = await fetch(`${API_URL}/upload-seb-transactions?year=${targetMonth.year}&month=${targetMonth.month}`, {
+      const res = await apiFetch(`${API_URL}/upload-seb-transactions?year=${targetMonth.year}&month=${targetMonth.month}`, {
         method: "POST",
         body: formData,
       });
@@ -746,5 +754,103 @@ export default function Home() {
         </div>
       </footer>
     </div>
+  );
+}
+
+function PinScreen({ onUnlock }: { onUnlock: () => void }) {
+  const [pin, setPin] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pin || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch(`${API_URL}/auth/login`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin }),
+      });
+      if (res.ok) return onUnlock();
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 429) {
+        setError(`Too many wrong attempts. Try again in ${Math.ceil((data.retry_after || 900) / 60)} min.`);
+      } else if (res.status === 401) {
+        setError(`Wrong PIN.${data.attempts_left ? ` ${data.attempts_left} tries left.` : ""}`);
+      } else {
+        setError(data.detail || "Could not check the PIN.");
+      }
+      setPin("");
+    } catch (err) {
+      setError("API not reachable.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 p-4 font-sans text-white">
+      <form onSubmit={submit} className="w-full max-w-xs bg-slate-800/50 border border-slate-700 rounded-2xl p-8 text-center">
+        <h1 className="text-xl font-bold bg-gradient-to-r from-blue-400 to-cyan-400 bg-clip-text text-transparent">
+          Invoice Management System
+        </h1>
+        <p className="text-slate-400 text-sm mt-2 mb-6">Enter the PIN to continue</p>
+        <input
+          type="password"
+          inputMode="numeric"
+          autoComplete="current-password"
+          autoFocus
+          aria-label="PIN"
+          value={pin}
+          onChange={e => setPin(e.target.value)}
+          className="w-full text-center text-2xl tracking-[0.5em] bg-slate-900 border border-slate-600 rounded-lg px-4 py-3 outline-none focus:border-blue-400"
+        />
+        <button
+          type="submit"
+          disabled={!pin || busy}
+          className="w-full mt-4 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-lg px-4 py-3 font-medium transition-colors"
+        >
+          {busy ? "Checking..." : "Unlock"}
+        </button>
+        {error && <p className="text-red-400 text-sm mt-4" role="alert">{error}</p>}
+      </form>
+    </div>
+  );
+}
+
+export default function Home() {
+  // null = still asking the API whether this browser is already unlocked
+  const [unlocked, setUnlocked] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    fetch(`${API_URL}/auth/status`, { credentials: "include" })
+      .then(r => r.json())
+      .then(d => setUnlocked(!!d.authenticated))
+      .catch(() => setUnlocked(false));
+    const lock = () => setUnlocked(false);
+    window.addEventListener(UNAUTHORIZED_EVENT, lock);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, lock);
+  }, []);
+
+  const lockNow = async () => {
+    await fetch(`${API_URL}/auth/logout`, { method: "POST", credentials: "include" }).catch(() => {});
+    setUnlocked(false);
+  };
+
+  if (unlocked === null) return null;
+  if (!unlocked) return <PinScreen onUnlock={() => setUnlocked(true)} />;
+  return (
+    <>
+      <Dashboard />
+      <button
+        onClick={lockNow}
+        className="fixed bottom-4 right-4 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 text-sm rounded-lg px-3 py-2"
+      >
+        Lock
+      </button>
+    </>
   );
 }

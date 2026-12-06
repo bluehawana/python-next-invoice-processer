@@ -9,9 +9,28 @@ echo "  📊 INVOICE SYSTEM STATUS CHECK"
 echo "════════════════════════════════════════════════════════"
 echo ""
 
+
+# The API is PIN-locked. Scripts log in with the PIN kept in the VPS backend/.env (APP_PIN).
+API="https://api.bluehawana.com"
+API_JAR=$(mktemp)
+trap 'rm -f "$API_JAR"' EXIT
+api_login() {
+    local pin
+    pin=$(ssh racknerd "grep '^APP_PIN=' /home/harvad/invoice-processor/backend/.env | cut -d= -f2-" 2>/dev/null)
+    curl -s -o /dev/null -c "$API_JAR" -X POST -H "Content-Type: application/json" \
+        -d "{\"pin\":\"$pin\"}" "$API/auth/login"
+}
+
 # Check backend
 echo "🔍 Checking Backend..."
-BACKEND_STATUS=$(curl -s "https://api.bluehawana.com/reconciliation-status" 2>&1)
+LOCKED=$(curl -s -o /dev/null -w "%{http_code}" "$API/reconciliation-status")
+if [ "$LOCKED" = "401" ]; then
+    echo "   ✅ PIN lock: on"
+else
+    echo "   ❌ PIN lock: OFF or API down (HTTP $LOCKED without a session, expected 401)"
+fi
+api_login
+BACKEND_STATUS=$(curl -s -b "$API_JAR" "$API/reconciliation-status" 2>&1)
 
 if echo "$BACKEND_STATUS" | grep -q "records"; then
     echo "   ✅ Backend: Online and responding"

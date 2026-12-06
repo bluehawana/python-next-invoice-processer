@@ -13,10 +13,15 @@ from print_module import batch_print_invoices, print_pdf
 from bankgiro_module import fetch_bankgiro_data, generate_bankgiro_report
 from r2_module import upload_file_to_r2, generate_presigned_url
 import asyncio
+import auth_module
+from fastapi import Request
 
 app = FastAPI()
 
 # --- Middleware ---
+# PIN lock. Registered before CORS so CORS stays outermost and the 401 answers carry CORS headers.
+app.middleware("http")(auth_module.require_pin)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -368,6 +373,25 @@ async def run_unified_workflow(year: int, month: int):
 @app.get("/")
 def read_root():
     return {"status": "Invoice Processor API is running"}
+
+
+class PinLogin(BaseModel):
+    pin: str
+
+
+@app.post("/auth/login")
+def auth_login(body: PinLogin, request: Request):
+    return auth_module.login(request, body.pin)
+
+
+@app.get("/auth/status")
+def auth_status(request: Request):
+    return {"authenticated": auth_module.is_authenticated(request)}
+
+
+@app.post("/auth/logout")
+def auth_logout():
+    return auth_module.logout()
 
 from fastapi.responses import RedirectResponse
 

@@ -4,3 +4,6 @@ __pycache__/
 .env
 invoices/
 uploads/
+
+# PIN session signing secret (generated on the server)
+.session_secret
