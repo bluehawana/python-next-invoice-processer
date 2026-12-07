@@ -38,3 +38,6 @@ backend/handwritten_data/
 backend/handwritten_data_persistent.json
 backend/superseded_invoices/
 *.backup
+
+# Accidental paths from a literal "~" in a shell command
+/~/

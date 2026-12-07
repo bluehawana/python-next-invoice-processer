@@ -1,42 +1,39 @@
-name: Deploy Frontend to Cloudflare Pages
+name: Build frontend
+
+# Cloudflare Pages (project python-next-invoice-processer, invoices.bluehawana.com)
+# is connected to this repo and builds and deploys every push by itself
+# (root dir: frontend, command: npm run build, output: out).
+# This workflow only checks that the frontend builds.
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
-      - 'frontend/**'
-  workflow_dispatch:  # Allow manual trigger
+      - "frontend/**"
+      - ".github/workflows/deploy-cloudflare.yml"
+  pull_request:
+    paths:
+      - "frontend/**"
+      - ".github/workflows/deploy-cloudflare.yml"
+  workflow_dispatch:
 
 jobs:
-  deploy:
+  build:
+    name: Build frontend
     runs-on: ubuntu-latest
-    name: Deploy to Cloudflare Pages
-    
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
 
       - name: Install dependencies
-        run: |
-          cd frontend
-          npm ci
+        working-directory: frontend
+        run: npm ci
 
-      - name: Build
-        run: |
-          cd frontend
-          npm run build
-
-      - name: Publish to Cloudflare Pages
-        uses: cloudflare/pages-action@v1
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          projectName: python-next-invoice-processer
-          directory: frontend/out
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build (static export to frontend/out)
+        working-directory: frontend
+        run: npm run build
