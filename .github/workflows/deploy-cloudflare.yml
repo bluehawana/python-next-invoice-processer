@@ -2,41 +2,52 @@ name: Deploy Frontend to Cloudflare Pages
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
-      - 'frontend/**'
-  workflow_dispatch:  # Allow manual trigger
+      - "frontend/**"
+      - ".github/workflows/deploy-cloudflare.yml"
+  pull_request:
+    paths:
+      - "frontend/**"
+  workflow_dispatch:
 
 jobs:
   deploy:
+    name: Build and deploy
     runs-on: ubuntu-latest
-    name: Deploy to Cloudflare Pages
-    
+    permissions:
+      contents: read
+      deployments: write
+    env:
+      HAS_CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
 
       - name: Install dependencies
-        run: |
-          cd frontend
-          npm ci
+        working-directory: frontend
+        run: npm ci
 
-      - name: Build
-        run: |
-          cd frontend
-          npm run build
+      - name: Build (static export to frontend/out)
+        working-directory: frontend
+        run: npm run build
 
-      - name: Publish to Cloudflare Pages
-        uses: cloudflare/pages-action@v1
+      # cloudflare/pages-action was removed; wrangler-action is its replacement.
+      # Deploys only on main and only when the Cloudflare secrets are set,
+      # so pull requests and forks still get a green build check.
+      - name: Deploy to Cloudflare Pages
+        if: github.event_name != 'pull_request' && env.HAS_CF_TOKEN == 'true'
+        uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          projectName: python-next-invoice-processer
-          directory: frontend/out
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+          command: pages deploy frontend/out --project-name=invoices-bluehawana --branch=main
+
+      - name: Deploy skipped
+        if: github.event_name != 'pull_request' && env.HAS_CF_TOKEN != 'true'
+        run: echo "::notice::Built OK. Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets to deploy from Actions."
