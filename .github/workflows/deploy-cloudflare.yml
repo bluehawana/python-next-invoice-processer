@@ -1,4 +1,9 @@
-name: Deploy Frontend to Cloudflare Pages
+name: Build frontend
+
+# Cloudflare Pages (project python-next-invoice-processer, invoices.bluehawana.com)
+# is connected to this repo and builds and deploys every push by itself
+# (root dir: frontend, command: npm run build, output: out).
+# This workflow only checks that the frontend builds.
 
 on:
   push:
@@ -9,17 +14,13 @@ on:
   pull_request:
     paths:
       - "frontend/**"
+      - ".github/workflows/deploy-cloudflare.yml"
   workflow_dispatch:
 
 jobs:
-  deploy:
-    name: Build and deploy
+  build:
+    name: Build frontend
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      deployments: write
-    env:
-      HAS_CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v5
 
@@ -36,18 +37,3 @@ jobs:
       - name: Build (static export to frontend/out)
         working-directory: frontend
         run: npm run build
-
-      # cloudflare/pages-action was removed; wrangler-action is its replacement.
-      # Deploys only on main and only when the Cloudflare secrets are set,
-      # so pull requests and forks still get a green build check.
-      - name: Deploy to Cloudflare Pages
-        if: github.event_name != 'pull_request' && env.HAS_CF_TOKEN == 'true'
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy frontend/out --project-name=invoices-bluehawana --branch=main
-
-      - name: Deploy skipped
-        if: github.event_name != 'pull_request' && env.HAS_CF_TOKEN != 'true'
-        run: echo "::notice::Built OK. Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets to deploy from Actions."
