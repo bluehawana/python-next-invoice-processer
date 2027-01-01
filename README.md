@@ -46,7 +46,7 @@ uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 Configuration is read from `backend/.env`. Main variables (names only):
 
 - `APP_PIN` (required: the site PIN)
-- `STRIPE_API_KEY`
+- `STRIPE_API_KEY`, optional `STRIPE_API_KEY_2` (a second Stripe account; payouts of both are combined)
 - `EMAIL_HOST`, `EMAIL_USER`, `EMAIL_PASS` (IMAP mailbox with the partner invoices)
 - `ZAI_API_KEY` and/or `OPENAI_API_KEY`, optional `OLLAMA_HOST` (vision model)
 - Optional: `R2_ENDPOINT_URL`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `INVOICE_STORAGE_PATH`, `PRINTER_NAME`

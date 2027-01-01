@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: str = ""
     ZAI_API_KEY: str = ""
     STRIPE_API_KEY: str = ""
+    STRIPE_API_KEY_2: str = ""   # second Stripe account (own website, since December 2026)
     FOODORA_USER: str = ""
     FOODORA_PASS: str = ""
     UBER_USER: str = ""
@@ -29,12 +30,34 @@ settings = Settings()
 if settings.STRIPE_API_KEY:
     stripe.api_key = settings.STRIPE_API_KEY
 
+# payout id -> API key of the account it belongs to (filled when payouts are listed)
+_payout_keys: Dict[str, str] = {}
+
+
+def stripe_keys() -> List[str]:
+    """API keys of every configured Stripe account (the old Wix shop and the own website)."""
+    return [k for k in (settings.STRIPE_API_KEY, settings.STRIPE_API_KEY_2) if k]
+
+
+def _retrieve_payout(payout_id: str):
+    """Return (payout, api_key), looking in every account when the owner is not known yet."""
+    known = _payout_keys.get(payout_id)
+    error = None
+    for key in ([known] if known else stripe_keys()):
+        try:
+            payout = stripe.Payout.retrieve(payout_id, api_key=key)
+            _payout_keys[payout_id] = key
+            return payout, key
+        except stripe.StripeError as e:
+            error = e
+    raise error or RuntimeError("No Stripe API key configured")
+
 def download_stripe_payouts(year: int, month: int) -> List[Dict]:
     """
-    Lists Stripe payouts for a specific month.
+    Lists the payouts of every configured Stripe account for a specific month.
     Following the business rule: include last 2 weeks of previous month.
     """
-    if not stripe.api_key:
+    if not stripe_keys():
         print("Stripe API key not set in .env.")
         return []
 
@@ -54,34 +77,33 @@ def download_stripe_payouts(year: int, month: int) -> List[Dict]:
     start_ts = int(start_date.timestamp())
     end_ts = int(end_date.timestamp())
 
-    try:
-        print(f"Fetching Stripe payouts for {year}-{month:02d}...")
-        payouts = stripe.Payout.list(
-            arrival_date={
-                "gte": start_ts,
-                "lt": end_ts
-            },
-            limit=100
-        )
-        
-        results = []
-        for p in payouts.auto_paging_iter():
-            results.append({
-                "id": p.id,
-                "amount": p.amount / 100.0,
-                "currency": p.currency.upper(),
-                "arrival_date": datetime.datetime.fromtimestamp(p.arrival_date).strftime('%Y-%m-%d'),
-                "arrival_ts": p.arrival_date,   # keep raw timestamp for sorting
-                "status": p.status,
-                "report_url": f"https://dashboard.stripe.com/payouts/{p.id}"
-            })
+    print(f"Fetching Stripe payouts for {year}-{month:02d}...")
+    results = []
+    for number, key in enumerate(stripe_keys(), 1):
+        # One account failing must not hide the payouts of the other
+        try:
+            payouts = stripe.Payout.list(
+                arrival_date={"gte": start_ts, "lt": end_ts},
+                limit=100,
+                api_key=key,
+            )
+            for p in payouts.auto_paging_iter():
+                _payout_keys[p.id] = key
+                results.append({
+                    "id": p.id,
+                    "amount": p.amount / 100.0,
+                    "currency": p.currency.upper(),
+                    "arrival_date": datetime.datetime.fromtimestamp(p.arrival_date).strftime('%Y-%m-%d'),
+                    "arrival_ts": p.arrival_date,   # keep raw timestamp for sorting
+                    "status": p.status,
+                    "report_url": f"https://dashboard.stripe.com/payouts/{p.id}"
+                })
+        except Exception as e:
+            print(f"Error fetching payouts of Stripe account {number}: {e}")
 
-        # Sort by arrival date ascending (earliest first = matches handwritten order)
-        results.sort(key=lambda x: x["arrival_ts"])
-        return results
-    except Exception as e:
-        print(f"Error fetching Stripe payouts: {e}")
-        return []
+    # Sort by arrival date ascending (earliest first = matches handwritten order)
+    results.sort(key=lambda x: x["arrival_ts"])
+    return results
 
 from playwright.async_api import async_playwright
 
@@ -121,14 +143,14 @@ async def generate_payout_reports(payout_ids: List[str]) -> List[str]:
                 print(f"Generating payout report for {pid}...")
 
                 # Fetch payout
-                payout = stripe.Payout.retrieve(pid)
+                payout, api_key = _retrieve_payout(pid)
                 payout_amount = payout.amount / 100.0
                 arrival_dt = datetime.datetime.fromtimestamp(payout.arrival_date)
                 payout_date_long = arrival_dt.strftime("Completed %A, %B %-d")  # e.g. "Completed Tuesday, February 24"
                 payout_date_short = arrival_dt.strftime("%b %-d")               # e.g. "Feb 24"
 
                 # Fetch all balance transactions for this payout
-                balance_txs = list(stripe.BalanceTransaction.list(payout=pid, limit=100).auto_paging_iter())
+                balance_txs = list(stripe.BalanceTransaction.list(payout=pid, limit=100, api_key=api_key).auto_paging_iter())
 
                 # Build summary buckets: charges, refunds, adjustments
                 buckets = {"charge": {"count": 0, "gross": 0.0, "fees": 0.0, "total": 0.0},
@@ -152,7 +174,7 @@ async def generate_payout_reports(payout_ids: List[str]) -> List[str]:
                     # Enrich description from charge source
                     if btx.type == "charge" and btx.source:
                         try:
-                            ch = stripe.Charge.retrieve(btx.source)
+                            ch = stripe.Charge.retrieve(btx.source, api_key=api_key)
                             desc = ch.description or desc
                         except:
                             pass

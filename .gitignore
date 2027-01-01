@@ -5,9 +5,11 @@ __pycache__/
 *.pyc
 
 # Environment files (NEVER COMMIT)
-.env
-.env.local
-.env.*.local
+.env*
+!.env.example
+
+# Archives (may contain secrets; build them in /tmp)
+*.tar.gz
 
 # Build outputs
 .next/
