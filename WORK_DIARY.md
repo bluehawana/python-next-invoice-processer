@@ -108,3 +108,33 @@ Manually created PDFs from Uber Merchant portal data.
 
 ### Next steps
 - Add a restricted, read-only `STRIPE_API_KEY_2` to `backend/.env` on the VPS, deploy, and print December.
+
+### Later the same day: merged, deployed, December complete
+- PR #2 is merged and deployed (`1c5924a` on the Mac, GitHub and the VPS). The restricted, read-only `STRIPE_API_KEY_2` is set on the VPS, and the real second account works.
+- December matches every partner payout on the sheet: Stripe 16/16, Foodora 4/4, Uber 4/4, Wolt 2/2, Ework 1/1.
+- The VPS `backend/.env` is now readable only by its owner.
+
+### Problems found (no code changed yet)
+- **Printing:** the December print from Chrome came out with pages of wrong codes and was stopped by hand. The Mac sent one job with one copy (30 pages, two-sided), and the PDF renders cleanly. The printer misreading the AirPrint data is the likely cause, but that is not proven.
+- **Stripe report dates are one day early:** they use the VPS's local time (US Eastern).
+- **Almost empty pages:** two Stripe reports spill only their footer onto a second page.
+- **Uber payout summaries** are correct but hard to read: long lists of amounts separated from their labels.
+- **`setup_month.sh`** reported a 502 after the deploy because it checks the API before the backend has finished starting. The API was healthy shortly after.
+
+### Next steps
+- Restart the printer, then test one page from Preview before printing in small batches.
+- Fix the Stripe dates and page overflow, tidy the Uber summaries, and make `setup_month.sh` wait for the API.
+- Check one payout in the old Stripe account that is not on the December sheet.
+- Add the Swish, Jula and Länsförsäkringar receipts by hand; the system does not collect them.
+
+### Evening: print settings (black and white, one-sided)
+- **Cause of colour and two-sided:** the MacBook's default for the Brother printer was colour, two-sided. The bad December job was sent that way: 30 pages at 600 dpi.
+- **MacBook setting (not in git):** the printer now defaults to black and white, one-sided, for this user. It was set with `lpoptions`, because the `lpadmin` defaults did not hold. The Mac mini needs the same setting.
+- **Code:** the merged PDF now asks the print dialog for one-sided (`backend/main.py`), and `backend/print_module.py` passes one-sided and monochrome to `lp`. A PDF cannot ask for black and white, so colour stays a setting on each computer.
+- **Tested:** the merge function on the 30-page December PDF keeps all 30 pages and carries the one-sided setting.
+- **Not verified:** the garbled text. The printer did not answer on the network, so no test page was printed. The likely cause is still the printer misreading the AirPrint data, not the PDFs. Black and white sends less data but is not a proven cure.
+
+### Next steps
+- Power-cycle the printer, print page 1 only, then 2-5, then the rest. If page 1 is still garbled, try a different driver instead of AirPrint.
+- In Chrome's print window choose black and white once; one profile has colour saved.
+- After the merge, bring the VPS to the same commit and restart `invoice-backend`.

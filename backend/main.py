@@ -679,6 +679,9 @@ def _build_merged_pdf(file_paths: List[str]):
     if added == 0:
         raise HTTPException(status_code=404, detail="No invoices to print yet for this month")
 
+    # Ask the print dialog for one-sided; colour cannot be set from a PDF, only on the computer
+    writer.create_viewer_preferences().duplex = "/Simplex"
+
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf", prefix="invoices_merged_")
     with open(tmp.name, "wb") as f:
         writer.write(f)
