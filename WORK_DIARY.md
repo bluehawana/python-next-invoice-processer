@@ -108,3 +108,21 @@ Manually created PDFs from Uber Merchant portal data.
 
 ### Next steps
 - Add a restricted, read-only `STRIPE_API_KEY_2` to `backend/.env` on the VPS, deploy, and print December.
+
+### Later the same day: merged, deployed, December complete
+- PR #2 is merged and deployed (`1c5924a` on the Mac, GitHub and the VPS). The restricted, read-only `STRIPE_API_KEY_2` is set on the VPS, and the real second account works.
+- December matches every partner payout on the sheet: Stripe 16/16, Foodora 4/4, Uber 4/4, Wolt 2/2, Ework 1/1.
+- The VPS `backend/.env` is now readable only by its owner.
+
+### Problems found (no code changed yet)
+- **Printing:** the December print from Chrome came out with pages of wrong codes and was stopped by hand. The Mac sent one job with one copy (30 pages, two-sided), and the PDF renders cleanly. The printer misreading the AirPrint data is the likely cause, but that is not proven.
+- **Stripe report dates are one day early:** they use the VPS's local time (US Eastern).
+- **Almost empty pages:** two Stripe reports spill only their footer onto a second page.
+- **Uber payout summaries** are correct but hard to read: long lists of amounts separated from their labels.
+- **`setup_month.sh`** reported a 502 after the deploy because it checks the API before the backend has finished starting. The API was healthy shortly after.
+
+### Next steps
+- Restart the printer, then test one page from Preview before printing in small batches.
+- Fix the Stripe dates and page overflow, tidy the Uber summaries, and make `setup_month.sh` wait for the API.
+- Check one payout in the old Stripe account that is not on the December sheet.
+- Add the Swish, Jula and Länsförsäkringar receipts by hand; the system does not collect them.
