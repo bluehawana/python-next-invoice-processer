@@ -349,6 +349,9 @@ def process_handwritten_image(image_path: str) -> Dict[str, List[float]]:
 # ─────────────────────────────────────────────────────────────
 
 MATCH_TOLERANCE_SEK = 5.0
+# Stripe payouts are copied from the bank to the exact öre, and there are many of them: with 5 SEK
+# a missing payout was "matched" to a different one a few SEK away.
+STRIPE_TOLERANCE_SEK = 0.5
 
 
 def _digit_distance(a: str, b: str) -> int:
@@ -370,10 +373,46 @@ def _amounts_match(handwritten: float, pdf_amount: float, tolerance: float = 5.0
     return abs(handwritten - pdf_amount) <= tolerance
 
 
+def match_stripe_amounts(hw_amounts: List[float], payouts: List[Dict]) -> List[Optional[Tuple[Dict, bool]]]:
+    """
+    Pair each handwritten amount with a Stripe payout (payouts sorted by date, earliest first).
+    Returns one entry per amount: (payout, corrected) or None.
+    """
+    slots: List[Optional[Tuple[Dict, bool]]] = [None] * len(hw_amounts)
+    used: set = set()
+
+    # Pass 1: same amount. "<=": when two payouts have the same amount the LATER one wins
+    # (the earlier one belongs to the previous month's sheet).
+    for i, hw_amt in enumerate(hw_amounts):
+        best_idx, best_diff = None, STRIPE_TOLERANCE_SEK
+        for idx, payout in enumerate(payouts):
+            diff = round(abs(hw_amt - payout["amount"]), 2)
+            if idx not in used and diff <= best_diff:
+                best_idx, best_diff = idx, diff
+        if best_idx is not None:
+            used.add(best_idx)
+            slots[i] = (payouts[best_idx], False)
+
+    # Pass 2: a single misread/missing digit (360.72 vs 3610.72, 1193.23 vs 193.23).
+    # Only accepted when exactly ONE unused payout is that close, so it cannot guess.
+    for i, hw_amt in enumerate(hw_amounts):
+        if slots[i]:
+            continue
+        candidates = [idx for idx, payout in enumerate(payouts)
+                      if idx not in used
+                      and _digit_distance(f"{hw_amt:.2f}", f"{payout['amount']:.2f}") <= 1]
+        if len({payouts[idx]["amount"] for idx in candidates}) == 1:
+            used.add(candidates[0])
+            slots[i] = (payouts[candidates[0]], True)
+
+    return slots
+
+
 def reconcile_invoices(
     handwritten_data: Dict[str, List[float]],
     stripe_payouts: List[Dict],
-    email_files: List[str] = []
+    email_files: List[str] = [],
+    claimed_payout_ids: frozenset = frozenset()
 ) -> List[Dict]:
     """
     Matches handwritten amounts with invoice PDFs.
@@ -445,42 +484,17 @@ def reconcile_invoices(
         near_misses: List[Dict] = []   # closest invoice for each unmatched amount (shown, never printed)
 
         if partner_key == "stripe":
-            # Pass 1: each handwritten amount against the real Stripe payouts (closest, within 5 SEK)
-            used_stripe: set = set()   # indexes into stripe_payouts
-            pending: List[Tuple[int, float]] = []
-            slots: List[Optional[Dict]] = [None] * len(hw_amounts)
-
-            def _stripe_match(i, hw_amt, idx, corrected=False):
-                payout = stripe_payouts[idx]
-                used_stripe.add(idx)
-                pdf_path = stripe_pdf_map.get(payout.get("id", ""), payout.get("report_url", ""))
-                slots[i] = {"hw": hw_amt, "pdf": payout["amount"], "diff": abs(hw_amt - payout["amount"]),
-                            "file": pdf_path, "corrected": corrected}
-
-            for i, hw_amt in enumerate(hw_amounts):
-                best_idx, best_diff = None, float("inf")
-                for idx, payout in enumerate(stripe_payouts):
-                    if idx in used_stripe:
-                        continue
-                    diff = abs(hw_amt - payout["amount"])
-                    # "<=": payouts are sorted by date, so when two payouts have the same amount
-                    # the LATER one wins (the earlier one belongs to the previous month's sheet)
-                    if diff < best_diff or (diff == best_diff and best_idx is not None):
-                        best_idx, best_diff = idx, diff
-                if best_idx is not None and best_diff <= 5.0:
-                    _stripe_match(i, hw_amt, best_idx)
-                else:
-                    pending.append((i, hw_amt))
-
-            # Pass 2: a single misread/missing digit (360.72 vs 3610.72, 1193.23 vs 193.23).
-            # Only accepted when exactly ONE unused payout is that close, so it cannot guess.
-            for i, hw_amt in pending:
-                candidates = [idx for idx, payout in enumerate(stripe_payouts)
-                              if idx not in used_stripe
-                              and _digit_distance(f"{hw_amt:.2f}", f"{payout['amount']:.2f}") <= 1]
-                distinct = {stripe_payouts[idx]["amount"] for idx in candidates}
-                if len(distinct) == 1:
-                    _stripe_match(i, hw_amt, candidates[0], corrected=True)
+            # Payouts already on the previous month's sheet cannot be paid again this month
+            open_payouts = [p for p in stripe_payouts if p.get("id") not in claimed_payout_ids]
+            slots: List[Optional[Dict]] = []
+            for hw_amt, hit in zip(hw_amounts, match_stripe_amounts(hw_amounts, open_payouts)):
+                if hit is None:
+                    slots.append(None)
+                    continue
+                payout, corrected = hit
+                slots.append({"hw": hw_amt, "pdf": payout["amount"], "diff": abs(hw_amt - payout["amount"]),
+                              "file": stripe_pdf_map.get(payout.get("id", ""), payout.get("report_url", "")),
+                              "corrected": corrected})
 
             for i, hw_amt in enumerate(hw_amounts):
                 if slots[i]:

@@ -6,7 +6,7 @@ from typing import List, Dict, Optional
 import os
 import shutil
 from stripe_module import download_stripe_payouts, generate_payout_reports, settings
-from ocr_module import (process_handwritten_image, reconcile_invoices, normalise_handwritten,
+from ocr_module import (process_handwritten_image, reconcile_invoices, match_stripe_amounts, normalise_handwritten,
                         extract_text_from_pdf, is_uber_statement)
 from email_module import fetch_email_invoices, payment_window, load_received_index
 from print_module import batch_print_invoices, print_pdf
@@ -235,6 +235,17 @@ def _period_files_on_disk(year: int, month: int) -> list:
     return _filter_month_files(files, year, month)
 
 
+def payouts_claimed_by_previous_month(year: int, month: int) -> frozenset:
+    """Ids of the Stripe payouts written on the previous month's sheet. The payout windows of two
+    months overlap by two weeks, so without this an old payout could match again. Blocking."""
+    prev_year, prev_month = (year, month - 1) if month > 1 else (year - 1, 12)
+    amounts = load_handwritten_data(prev_year, prev_month).get("Stripe", [])
+    if not amounts:
+        return frozenset()
+    hits = match_stripe_amounts(amounts, download_stripe_payouts(prev_year, prev_month))
+    return frozenset(hit[0]["id"] for hit in hits if hit)
+
+
 def reconcile_from_disk() -> int:
     """Match the handwritten amounts of the current month against the PDFs already downloaded.
     Blocking (Stripe API + PDF parsing) - call it through asyncio.to_thread from endpoints."""
@@ -246,7 +257,8 @@ def reconcile_from_disk() -> int:
     except Exception as e:
         print(f"[RECONCILE] Stripe payouts unavailable: {e}")
         st_payouts = []
-    reconciliation_results = reconcile_invoices(handwritten_records, st_payouts, files)
+    reconciliation_results = reconcile_invoices(handwritten_records, st_payouts, files,
+                                                payouts_claimed_by_previous_month(year, month))
     print(f"[RECONCILE] {year}-{month:02d}: {len(files)} PDFs, {len(handwritten_records)} handwritten partners")
     return len(files)
 
@@ -358,8 +370,9 @@ async def run_unified_workflow(year: int, month: int):
         month_files = _filter_month_files(all_files, year, month)
 
         if current_period["year"] == year and current_period["month"] == month:
+            claimed = await asyncio.to_thread(payouts_claimed_by_previous_month, year, month)
             reconciliation_results = await asyncio.to_thread(
-                reconcile_invoices, handwritten_records, st_payouts, month_files
+                reconcile_invoices, handwritten_records, st_payouts, month_files, claimed
             )
         print(f"--- Sync Completed. {len(month_files)} files for {year}-{month:02d} payment period. ---")
         sync_state["message"] = f"Sync complete: {len(month_files)} invoices for {year}-{month:02d}"
@@ -461,7 +474,7 @@ def _status_payload(extra: Optional[dict] = None) -> dict:
         "sync_message": sync_state["message"],
         "has_handwritten": bool(handwritten_records),
         "config": {
-            "Stripe": bool(settings.STRIPE_API_KEY),
+            "Stripe": bool(settings.STRIPE_API_KEY or settings.STRIPE_API_KEY_2),
             "Foodora": bool(settings.EMAIL_USER),
             "UberEats": bool(settings.EMAIL_USER),
             "Wolt": bool(settings.EMAIL_USER),

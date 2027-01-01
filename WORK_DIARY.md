@@ -84,3 +84,27 @@ Manually created PDFs from Uber Merchant portal data.
 - VPS runs backend on port 8000 via systemd `invoice-backend.service`
 - After push: `ssh racknerd` then `cd /home/harvad/invoice-processor && bash deployment/deploy_backend.sh`
 - Or manually: `sudo systemctl restart invoice-backend`
+
+---
+
+## 2027-01-01 — Second Stripe account, stricter Stripe matching
+
+**TL;DR:** the web shop moved from Wix to own hosting in mid-December 2026, and the new site pays out through a new Stripe account. The backend can now read both accounts.
+
+### What was done
+- `STRIPE_API_KEY_2` (optional): payouts of both accounts are listed together, sorted by date. Each payout report is built with the key of the account that owns the payout. If one account fails, the other still works.
+- Stripe amounts must match within 0.50 SEK (was 5 SEK). Misreadings of a single digit are still corrected.
+- Payouts already on the previous month's sheet are not matched again.
+- `.gitignore` now covers every `.env*` file and `*.tar.gz`.
+
+### Why
+- With only the old account, the December sheet had payouts that could not be found, and two of them were matched to November payouts instead. Those would have been printed as December.
+
+### Checked
+- October (21/21) and November (19/19) match as before. December matches 10/16 with the old account only, and 16/16 with the missing payouts simulated.
+
+### Not verified
+- The real second account: its key is not on the server yet.
+
+### Next steps
+- Add a restricted, read-only `STRIPE_API_KEY_2` to `backend/.env` on the VPS, deploy, and print December.
