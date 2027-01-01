@@ -14,7 +14,8 @@ def print_pdf(file_path: str):
         # 'lp' is the standard printing command on macOS/Unix
         print(f"Sending {file_path} to printer...")
         
-        cmd = ["lp"]
+        # One-sided, black and white
+        cmd = ["lp", "-o", "sides=one-sided", "-o", "print-color-mode=monochrome"]
         
         # Check if we should only print the first page
         filename = os.path.basename(file_path).lower()
